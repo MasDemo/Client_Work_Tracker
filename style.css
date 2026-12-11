@@ -59,3 +59,4 @@ tr.delivered td{background:color-mix(in srgb,var(--okbg) 60%,var(--surface))}
 .ok .bar i{background:var(--ok)}.over .bar i{background:var(--bad)}.soon .bar i{background:var(--today)}
 .quick,.extend{display:flex;flex-wrap:wrap;gap:4px}.quick button,.extend button,.extend input{padding:3px 8px}.extend input{width:64px}
 .mark{display:block;font-size:11px;font-weight:600;color:var(--accent);margin-bottom:6px}.mark.ok{color:var(--ok)}.mark.due{color:var(--bad)}
+.login{display:grid;place-items:center;min-height:80vh}.login .modal{border:1px solid var(--line);width:min(360px,100%)}

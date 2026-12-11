@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./style.css";
+import { supabase, cloudStore } from "./cloud.js";
 const {useState,useEffect,useRef}=React;
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const parse=s=>{const[y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d)};
@@ -168,7 +169,45 @@ function Cell({client,date,items,onSave,onRemove,editable,needs,marks}){
 }
 const hue=s=>[...String(s)].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
 
-function App(){
+const savedHere=()=>{try{const m=JSON.parse(localStorage.getItem("client-work-tracker"));return m&&Object.keys(m.clients||{}).length?m:null}catch(e){return null}};
+
+function Login(){
+  const[email,setEmail]=useState("");const[password,setPassword]=useState("");
+  const[error,setError]=useState("");const[busy,setBusy]=useState(false);
+  const submit=async e=>{e.preventDefault();setBusy(true);setError("");
+    const{error}=await supabase.auth.signInWithPassword({email:email.trim(),password});
+    if(error){setError(error.message);setBusy(false)}};
+  return <main className="login"><form className="modal" onSubmit={submit}>
+    <h1>Client Work Tracker</h1>
+    <label>E-mail<input id="email" type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/></label>
+    <label>Password<input id="password" type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+    {error&&<p className="note bad" role="alert">{error}</p>}
+    <button className="primary" disabled={busy}>{busy?"Signing in…":"Sign in"}</button>
+  </form></main>;
+}
+
+function Root(){
+  const[session,setSession]=useState(undefined);
+  const[member,setMember]=useState(null);
+  useEffect(()=>{if(!supabase)return;
+    supabase.auth.getSession().then(({data})=>setSession(data.session));
+    const{data}=supabase.auth.onAuthStateChange((_,s)=>setSession(s));
+    return()=>data.subscription.unsubscribe()},[]);
+  const id=session&&session.user.id;
+  useEffect(()=>{setMember(null);if(id)supabase.rpc("is_member").then(({data,error})=>setMember(error?"error":!!data))},[id]);
+  const store=React.useMemo(()=>id?cloudStore():null,[id]);
+  if(!supabase)return <App/>;
+  if(session===undefined)return <p className="empty">Loading…</p>;
+  if(!session)return <Login/>;
+  const out=()=>supabase.auth.signOut();
+  if(member!==true)return <main className="login"><div className="modal">
+    <p>{member===null?"Checking access…":member==="error"?"The database is not ready. Run supabase.sql in Supabase, then reload.":`${session.user.email} is not on the team list.`}</p>
+    <button onClick={out}>Sign out</button></div></main>;
+  return <App cloud={store} email={session.user.email} signOut={out}/>;
+}
+
+function App({cloud,email,signOut}){
+  const[local,setLocal]=useState(()=>cloud?savedHere():null);
   const[store,setStore]=useState(null);
   const[clients,setClients]=useState(null);
   const[updates,setUpdates]=useState(null);
@@ -182,7 +221,7 @@ function App(){
   const[error,setError]=useState("");
   const[canWrite,setCanWrite]=useState(true);
   const today=iso(new Date());
-  useEffect(()=>{(async()=>{
+  useEffect(()=>{if(cloud){setStore(cloud);return}(async()=>{
     let db=null,user=null;
     try{if(window.claude&&window.claude.use){db=await window.claude.use("db");user=await window.claude.use("user")}}catch(e){}
     if(user){try{if(await user.can("data.write")===false)setCanWrite(false)}catch(e){}}
@@ -227,14 +266,15 @@ function App(){
           <option value="month">Full month</option>{[2,7,14,30].map(n=><option key={n} value={n}>{n} days</option>)}</select>
       </div>
       {canWrite&&<button className="primary" disabled={!store} onClick={()=>setForm({})}>+ New client</button>}
+      {signOut&&<button title={email} onClick={signOut}>Sign out</button>}
     </header>
     {store&&!store.shared&&<p className="note">Data is saved only in this browser.</p>}
     {error&&<p className="note bad" role="alert">{error}</p>}
+    {local&&store&&<p className="note">This browser has {Object.keys(local.clients).length} client(s) saved from before login. <button onClick={()=>store.importLocal(local).then(()=>{try{localStorage.removeItem("client-work-tracker")}catch(e){}setLocal(null)},()=>setError("Upload failed. Try again."))}>Upload to my account</button></p>}
     {late.length>0&&<p className="alert" role="status"><strong>⚠ {late.length} {late.length>1?"clients need":"client needs"} an update:</strong> {late.map(c=>c.name).join(", ")}</p>}
     {Object.keys(team).length>0&&<details className="team"><summary>Team estimated value (all orders)</summary>
       <ul>{Object.entries(team).sort((a,b)=>b[1]-a[1]).map(([n,v])=><li key={n}><span>{n}</span><strong>{money(v)}</strong></li>)}</ul></details>}
-    {all.length>=1000&&<p className="note">Only the latest 1,000 updates are counted.</p>}
-    {clients===null?<p className="empty">Loading…</p>:list.length===0?<p className="empty">{q?"No client matches your search.":"No clients yet. Press “New client” to add the name, order ID and assignees."}</p>:
+        {clients===null?<p className="empty">Loading…</p>:list.length===0?<p className="empty">{q?"No client matches your search.":"No clients yet. Press “New client” to add the name, order ID and assignees."}</p>:
     <div className="scroll" ref={box}><table>
       <thead><tr><th className="who">Client / Order / Assignees</th>
         {dates.map(d=><th key={d} className={d===today?"today":""}>{parse(d).toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"short"})}</th>)}</tr></thead>
@@ -258,4 +298,4 @@ function App(){
       onDelete={()=>{run(store.removeClient(form.id));setForm(null)}}/>}
   </main>;
 }
-ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+ReactDOM.createRoot(document.getElementById("root")).render(<Root/>);
